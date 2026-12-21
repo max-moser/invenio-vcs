@@ -8,11 +8,11 @@ from dataclasses import asdict
 from typing import TYPE_CHECKING
 
 from flask import current_app
+from invenio_accounts.errors import AlreadyLinkedError
 from invenio_accounts.models import User, UserIdentity
 from invenio_db import db
 from invenio_i18n import gettext as _
 from invenio_oauth2server.models import Token as ProviderToken
-from invenio_oauthclient import oauth_link_external_id
 from sqlalchemy import delete
 from werkzeug.utils import cached_property
 
@@ -368,8 +368,14 @@ class VCSService:
             db_repo.record_community_id = community_id
 
     def init_account(self):
-        """Setup a new VCS account."""
-        if not self.provider.oauth_remote_account:
+        """Setup a new VCS account (idempotent; safe to call on every login).
+
+        The reworked oauthclient links the ``UserIdentity`` in ``finalize_login``,
+        so here we only set up the local webhook token (once) and guard the
+        external-id link so it is not overwritten for a different local user.
+        """
+        account = self.provider.oauth_remote_account
+        if not account:
             raise RemoteAccountNotFound(
                 self.provider.user_id, _("Remote account was not found for user.")
             )
@@ -378,30 +384,45 @@ class VCSService:
         if user is None:
             raise UserInfoNoneError
 
-        # Setup local access tokens to be used by the webhooks
-        hook_token = ProviderToken.create_personal(
-            f"{self.provider.factory.id}-webhook",
-            self.provider.user_id,
-            scopes=["webhooks:event"],
-            is_internal=True,
-        )
-        # Initial structure of extra data
-        self.provider.oauth_remote_account.extra_data = dict(
+        # Create the local webhook token on first-time setup only; on re-login
+        # keep the existing one. Preserve any other ``extra_data`` keys (e.g. the
+        # ``external_id`` set by the oauthclient during login).
+        if account.extra_data.get("tokens", {}).get("webhook") is None:
+            hook_token = ProviderToken.create_personal(
+                f"{self.provider.factory.id}-webhook",
+                self.provider.user_id,
+                scopes=["webhooks:event"],
+                is_internal=True,
+            )
+            tokens = account.extra_data.get("tokens") or {}
+            tokens["webhook"] = hook_token.id
+            account.extra_data["tokens"] = tokens
+
+        account.extra_data.update(
             id=user.id,
             login=user.username,
             name=user.display_name,
-            tokens=dict(
-                webhook=hook_token.id,
-            ),
             last_sync=iso_utcnow(),
         )
 
-        oauth_link_external_id(
-            User(id=self.provider.user_id),
-            dict(id=user.id, method=self.provider.factory.id),
-        )
+        # The oauthclient links the UserIdentity on login; only link here for
+        # direct callers, and never take over an already-linked external account.
+        existing = db.session.query(UserIdentity).filter_by(
+            id=user.id, method=self.provider.factory.id
+        ).one_or_none()
+        if existing is None:
+            UserIdentity.create(
+                User(id=self.provider.user_id),
+                self.provider.factory.id,
+                user.id,
+            )
+        elif existing.id_user != self.provider.user_id:
+            raise AlreadyLinkedError(
+                User(id=self.provider.user_id),
+                {"id": user.id, "method": self.provider.factory.id},
+            )
 
-        db.session.add(self.provider.oauth_remote_account)
+        db.session.add(account)
 
     def enable_repository(self, provider_id: str, community_id: str | None = None):
         """Creates the hook for a repository and marks it as enabled."""

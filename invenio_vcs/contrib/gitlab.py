@@ -18,7 +18,6 @@ import requests
 from flask import current_app
 from gitlab.exceptions import GitlabOperationError
 from invenio_i18n import gettext as _
-from invenio_oauthclient import current_oauthclient
 from werkzeug.utils import cached_property
 
 from invenio_vcs.errors import VCSTokenNotFound
@@ -103,56 +102,16 @@ class GitLabProviderFactory(RepositoryServiceProviderFactory):
         super().update_config_with_override(config_override)
         self._gitlab_specific_config.update(config_override.get("config", {}))
 
-    def _account_info_handler(self, remote, resp: dict):
-        """Helper for the OAuth client."""
-        gl = gitlab.Gitlab(
-            self.base_url,
-            oauth_token=resp["access_token"],
-        )
-        gl.auth()
-        user_attrs = gl.user.attributes
-        handlers = current_oauthclient.signup_handlers[remote.name]
-        # Pass through `info_serializer` which converts the user to an Invenio user (and performs additional validation).
-        return handlers["info_serializer"](resp, user_attrs)
+    def build_oauth_remote_app(self, **kwargs):
+        """Build the ``RemoteApp`` instance for this provider.
 
-    def _account_info_serializer(self, remote, resp, user_info, **kwargs):
-        """Helper for the OAuth client."""
-        return dict(
-            user=dict(
-                email=user_info["email"],
-                profile=dict(
-                    username=user_info["username"],
-                    full_name=user_info["name"],
-                ),
-            ),
-            external_id=str(user_info["id"]),
-            external_method="gitlab",
-        )
+        The returned object is placed in ``OAUTHCLIENT_REMOTE_APPS`` so the
+        oauthclient registers it on app init. Extra ``kwargs`` are forwarded to
+        the app.
+        """
+        from ..oauth.remote_apps import GitLabVCSRemoteApp
 
-    @property
-    def oauth_remote_config(self):
-        """Custom OAuth client config for GitLab."""
-        return dict(
-            title=self.name,
-            description=self.description,
-            icon="fa fa-{}".format(self.icon),
-            authorized_handler="invenio_oauthclient.handlers:authorized_signup_handler",
-            disconnect_handler=self.oauth_handlers.disconnect_handler,
-            signup_handler=dict(
-                info=self._account_info_handler,
-                info_serializer=self._account_info_serializer,
-                setup=self.oauth_handlers.account_setup_handler,
-                view="invenio_oauthclient.handlers:signup_handler",
-            ),
-            params=dict(
-                base_url=f"{self.base_url}/api/v4/",
-                request_token_url=None,
-                access_token_url=f"{self.base_url}/oauth/token",
-                access_token_method="POST",
-                authorize_url=f"{self.base_url}/oauth/authorize",
-                app_key=self.credentials_key,
-            ),
-        )
+        return GitLabVCSRemoteApp(provider_factory=self, **kwargs)
 
     @property
     def provider_specific_config(self):

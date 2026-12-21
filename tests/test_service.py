@@ -65,14 +65,13 @@ def test_account_setup_handler_rejects_externally_linked_account(
     )
     db.session.commit()
 
-    consumer_key = vcs_provider.factory.oauth_remote.consumer_key
-    RemoteToken.create(other_user.id, consumer_key, "test-token", "")
+    client_id = vcs_provider.factory.oauth_remote.client_id
+    RemoteToken.create(other_user.id, client_id, "test-token", "")
     db.session.commit()
-    token = RemoteToken.get(other_user.id, consumer_key)
 
-    handlers = vcs_provider.factory.oauth_handlers
+    remote_app = vcs_provider.factory.build_oauth_remote_app()
     with pytest.raises(AlreadyLinkedError):
-        handlers.account_setup_handler(remote=None, token=token, resp=None)
+        remote_app.update_user_info(other_user, None, "test-token")
 
 
 def test_vcs_service_list_repos(vcs_service: VCSService):

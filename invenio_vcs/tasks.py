@@ -196,7 +196,7 @@ def refresh_accounts(provider: str, limit=1000, min_age=2592000):
     This task **will not** wait for each sync to complete, it will just schedule the
     tasks for each account, so it should complete relatively quickly.
     """
-    remote = current_oauthclient.oauth.remote_apps.get(provider)
+    remote = current_oauthclient.clients.get(provider)
     if remote is None:
         raise ValueError(
             f"Provider {provider} not found as a registered OAuth remote app."
@@ -207,7 +207,7 @@ def refresh_accounts(provider: str, limit=1000, min_age=2592000):
     # Find remote accounts that have not been updated since `updated_before`
     remote_accounts_to_be_updated = RemoteAccount.query.filter(
         RemoteAccount.updated < updated_before,
-        RemoteAccount.client_id == remote.consumer_key,
+        RemoteAccount.client_id == remote.client_id,
     )
     if limit != 0:
         remote_accounts_to_be_updated = remote_accounts_to_be_updated.limit(limit)

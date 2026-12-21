@@ -34,28 +34,20 @@ Quick start
 
   There only two required arguments, and they're the same for all providers. For more details, see :ref:`provider-arguments`.
 
-2. [Optional] Set the OAuth client corresponding to the VCS provider to be "link-only", i.e. it can only be used to connect a GitHub account,
-   but not to log in to the instance.
-   You can also customize other settings of the OAuth client.
+2. [Optional] Configure the OAuth client for the provider. Each provider builds its own ``RemoteApp`` (which can be customized, e.g. made "link-only" so it can only be used to connect an account, not to log in to the instance). The factory exposes this via ``build_oauth_remote_app()``:
 
   .. code-block:: python
 
-    vcs_github_oauth_remote_config = vcs_gitlab.oauth_remote_config
-    vcs_github_oauth_remote_config["link_only"] = True
+    github_app = _vcs_github.build_oauth_remote_app(link_only=True)
 
 
-3. Configure the OAuth client. Each provider provides its own configuration for ``invenio-oauthclient`` through which users can authenticate to get the necessary access token for syncing their repositories.
-   This should be added to any OAuth clients you may already have configured:
+3. Configure the OAuth client. The ``RemoteApp`` returned above is placed in the ``OAUTHCLIENT_REMOTE_APPS`` **list** (the reworked oauthclient takes a list of ``RemoteApp`` instances rather than the old config dict), alongside any other OAuth clients you may already have configured:
 
   .. code-block:: python
 
-    OAUTHCLIENT_REMOTE_APPS = {
-        "github": vcs_github_oauth_remote_config,
-    }
-
-    OAUTHCLIENT_REST_REMOTE_APPS = {
-        "github": vcs_github_oauth_remote_config,
-    }
+    OAUTHCLIENT_REMOTE_APPS = [
+        github_app,
+    ]
 
   If you used a custom ``id`` when constructing the provider factory, this ID must correspond to that. The default ID for the GitHub provider is ``github``.
 

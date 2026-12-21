@@ -71,14 +71,10 @@ def app_config(app_config):
         LOGIN_DISABLED=False,
         OAUTHLIB_INSECURE_TRANSPORT=True,
         OAUTH2_CACHE_TYPE="simple",
-        OAUTHCLIENT_REMOTE_APPS=dict(
-            github=vcs_github.oauth_remote_config,
-            gitlab=vcs_gitlab.oauth_remote_config,
-        ),
-        OAUTHCLIENT_REST_REMOTE_APPS=dict(
-            github=vcs_github.oauth_remote_config,
-            gitlab=vcs_gitlab.oauth_remote_config,
-        ),
+        OAUTHCLIENT_REMOTE_APPS=[
+            vcs_github.build_oauth_remote_app(),
+            vcs_gitlab.build_oauth_remote_app(),
+        ],
         SECRET_KEY="test_key",
         SERVER_NAME="testserver.localdomain",
         SECURITY_PASSWORD_HASH="plaintext",
@@ -141,12 +137,12 @@ def test_user(app, db, remote_apps):
 
     # Create provider links for user
     for app in remote_apps:
-        token = RemoteToken.get(user.id, app.consumer_key)
+        token = RemoteToken.get(user.id, app.client_id)
         if not token:
             # This auto-creates the missing RemoteAccount
             RemoteToken.create(
                 user.id,
-                app.consumer_key,
+                app.client_id,
                 "test",
                 "",
             )
@@ -159,8 +155,8 @@ def test_user(app, db, remote_apps):
 def remote_apps():
     """An example list of configured OAuth apps."""
     return [
-        current_oauthclient.oauth.remote_apps["github"],
-        current_oauthclient.oauth.remote_apps["gitlab"],
+        current_oauthclient.clients["github"],
+        current_oauthclient.clients["gitlab"],
     ]
 
 

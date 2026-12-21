@@ -11,7 +11,6 @@ import requests
 from flask import current_app
 from github3.repos import ShortRepository
 from invenio_i18n import gettext as _
-from invenio_oauthclient.contrib.github import GitHubOAuthSettingsHelper, account_info
 from werkzeug.utils import cached_property
 
 from invenio_vcs.errors import (
@@ -83,41 +82,16 @@ class GitHubProviderFactory(RepositoryServiceProviderFactory):
         super().update_config_with_override(config_override)
         self._github_specific_config.update(config_override.get("config", {}))
 
-    def _account_info_handler(self, remote, resp):
-        """Helper for the OAuth client."""
-        self.oauth_handlers.confirm_scope_reauth(remote, resp["access_token"])
-        return account_info(remote, resp)
+    def build_oauth_remote_app(self, **kwargs):
+        """Build the ``RemoteApp`` instance for this provider.
 
-    @property
-    def oauth_remote_config(self):
+        The returned object is placed in ``OAUTHCLIENT_REMOTE_APPS`` so the
+        oauthclient registers it on app init. Extra ``kwargs`` are forwarded to
+        the app (e.g. ``scope``).
         """
-        Use the existing GitHub OAuth client implementation in invenio-oauthclient with some minor modifications.
+        from ..oauth.remote_apps import GitHubVCSRemoteApp
 
-        We are keeping this client in invenio-oauthclient for backwards-compatibility and because some installations
-        may already be using GitHub OAuth as a login method without the full integration.
-        """
-        request_token_params = {
-            # General `repo` scope is required for reading collaborators
-            # https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps
-            "scope": "read:user,user:email,admin:repo_hook,read:org,repo"
-        }
-
-        helper = GitHubOAuthSettingsHelper(
-            title=self.name,
-            icon=f"fa fa-{self.icon}",
-            description=self.description,
-            base_url=self.base_url,
-            app_key=self.credentials_key,
-        )
-        github_app = helper.remote_app
-        github_app["disconnect_handler"] = self.oauth_handlers.disconnect_handler
-        github_app["signup_handler"][
-            "setup"
-        ] = self.oauth_handlers.account_setup_handler
-        github_app["signup_handler"]["info"] = self._account_info_handler
-        github_app["params"]["request_token_params"] = request_token_params
-
-        return github_app
+        return GitHubVCSRemoteApp(provider_factory=self, **kwargs)
 
     @property
     def provider_specific_config(self):

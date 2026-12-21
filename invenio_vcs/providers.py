@@ -14,7 +14,6 @@ from invenio_oauth2server.models import Token as ProviderToken
 from invenio_oauthclient import current_oauthclient
 from invenio_oauthclient.models import RemoteAccount, RemoteToken
 from urllib3 import HTTPResponse
-from werkzeug.local import LocalProxy
 from werkzeug.utils import cached_property
 
 from invenio_vcs.errors import MultipleWebhooksError, RemoteAccountDataNotSet
@@ -26,9 +25,6 @@ from invenio_vcs.generic_models import (
     GenericUser,
     GenericWebhook,
 )
-from invenio_vcs.oauth.handlers import OAuthHandlers
-
-
 class RepositoryServiceProviderFactory(ABC):
     """
     A factory to create user-specific VCS providers.
@@ -102,27 +98,24 @@ class RepositoryServiceProviderFactory(ABC):
             "repo_list_info_link", self.repo_list_info_link
         )
 
-    @property
-    @abstractmethod
-    def oauth_remote_config(self) -> dict[str, Any]:
-        """
-        Returns a dictionary as the config of the OAuth remote app for this provider.
-
-        The config of the app is usually based on the config variables provided in the
-        constructor. The format is based on the specification from invenio-oauthclient,
-        see the example: https://github.com/inveniosoftware/invenio-oauthclient/blob/master/invenio_oauthclient/config.py
-        """
-        raise NotImplementedError
-
-    @property
-    def oauth_handlers(self):
-        """OAuth client handlers (for invenio-oauthclient) specific to the provider."""
-        return OAuthHandlers(self)
-
     @cached_property
     def oauth_remote(self):
-        """The corresponding remote OAuth client app."""
-        return LocalProxy(lambda: current_oauthclient.oauth.remote_apps[self.id])
+        """The corresponding ``RemoteApp`` registered with the oauthclient.
+
+        The reworked oauthclient stores registered apps in
+        ``current_oauthclient.clients`` keyed by name (Authlib's ``oauth.remote_apps``
+        holds the low-level authlib clients, not our ``RemoteApp`` instances).
+        """
+        return current_oauthclient.clients[self.id]
+
+    @abstractmethod
+    def build_oauth_remote_app(self, **kwargs):
+        """Build the ``RemoteApp`` instance for this provider.
+
+        The returned object is placed in ``OAUTHCLIENT_REMOTE_APPS`` (as a list
+        entry) so the oauthclient registers it on app init.
+        """
+        raise NotImplementedError
 
     @property
     @abstractmethod
@@ -255,7 +248,7 @@ class RepositoryServiceProvider(ABC):
     @cached_property
     def oauth_remote_account(self):
         """Returns the OAuth Remote Account corresponding to the user's authentication with the provider."""
-        return RemoteAccount.get(self.user_id, self.factory.oauth_remote.consumer_key)
+        return RemoteAccount.get(self.user_id, self.factory.oauth_remote.client_id)
 
     @cached_property
     def oauth_remote_token(self):
@@ -272,13 +265,18 @@ class RepositoryServiceProvider(ABC):
         if self._access_token is not None:
             return self._access_token
 
-        token = RemoteToken.get(self.user_id, self.factory.oauth_remote.consumer_key)
+        token = RemoteToken.get(self.user_id, self.factory.oauth_remote.client_id)
 
         if token is None:
             return None
 
         if token.is_expired and refresh_if_needed:
-            token.refresh_access_token()
+            # The old ``RemoteToken.refresh_access_token()`` no longer exists in the
+            # reworked oauthclient. Refresh through the remote app's Authlib client
+            # (whose ``update_token`` callback persists the refreshed token).
+            remote_app = current_oauthclient.clients[self.factory.id]
+            if remote_app.client is not None and token.refresh_token:
+                remote_app.refresh_token(token.refresh_token)
 
         return token
 
